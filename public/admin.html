@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>VNDXS dashboard</title><link rel="stylesheet" href="style.css">
+<main><h1>Dashboard</h1>
+<form id="login"><input type="password" id="pw" placeholder="Admin password" required> <button class="main">Sign in</button></form>
+<p id="msg" role="status"></p>
+<div id="panel" hidden><p id="stats"></p><div id="list"></div><button id="new">Add series</button>
+<form id="f" hidden><div id="fields"></div>
+<label><input type="checkbox" name="is_featured"> Featured</label><label><input type="checkbox" name="is_trending"> Trending</label>
+<label>Status <select name="status"><option>draft</option><option>published</option></select></label>
+<h2>Episodes</h2><div id="eps"></div><textarea id="bulk" rows="4" placeholder="Paste YouTube links, one per line"></textarea>
+<button type="button" id="add">Add episodes</button> <button class="main">Save series</button></form></div></main>
+<script>
+const $ = s => document.querySelector(s), f = $('#f');
+let key, db, current, busy;
+const names = { title: 'Title', original_title: 'Original title', description: 'Description', poster_url: 'Poster link', backdrop_url: 'Backdrop link', country: 'Country', original_language: 'Original language', release_year: 'Release year', total_episodes: 'Total episodes', genres: 'Genres (comma separated)', collections: 'Collections (comma separated)' };
+$('#fields').innerHTML = Object.entries(names).map(([k, v]) => `<label>${v}${k === 'description' ? `<textarea name="${k}" rows="4" dir="auto"></textarea>` : `<input name="${k}" dir="auto">`}</label>`).join('');
+async function call(url, body) {
+  const r = await fetch(url, { method: body ? 'POST' : 'GET', headers: { 'x-admin-key': key, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  const d = await r.json().catch(() => ({})); if (!r.ok) throw Error(d.error || 'Request failed: ' + r.status); return d;
+}
+const el = (tag, text, onclick) => Object.assign(document.createElement(tag), { textContent: text, onclick, type: 'button' });
+async function load() {
+  db = await call('/api/admin');
+  const s = db.series, pub = s.filter(x => x.status === 'published').length;
+  $('#stats').textContent = `${s.length} series, ${s.reduce((n, x) => n + x.episodes.length, 0)} episodes, ${pub} published, ${s.length - pub} drafts. Newest first.`;
+  $('#list').replaceChildren(...s.map(x => { const d = el('div', ''); d.className = 'ep';
+    d.append(Object.assign(el('span', `${x.title} (${x.status}) `), { dir: 'auto' }), el('button', 'Edit', () => edit(x)), el('button', 'Delete', () => {
+      if (confirm(`Delete “${x.title}” and its ${x.episodes.length} episodes?`)) publish('delete', { series_id: x.series_id }); })); return d; }));
+}
+function addEp(e = {}) {
+  const d = el('div', ''); d.className = 'ep'; d.id_ = e.episode_id;
+  d.innerHTML = '<input placeholder="Title" aria-label="Title" dir="auto"><input placeholder="YouTube link" aria-label="YouTube link" required><select aria-label="Status"><option>published</option><option>draft</option></select>';
+  const [t, u, st] = d.children; t.value = e.title || ''; u.value = e.youtube_url || ''; st.value = e.status || 'published';
+  d.append(el('button', 'Up', () => d.previousElementSibling?.before(d)), el('button', 'Down', () => d.nextElementSibling?.after(d)), el('button', 'Remove', () => d.remove()));
+  $('#eps').append(d);
+}
+function edit(s) {
+  current = s; f.reset(); f.hidden = false; $('#eps').replaceChildren();
+  if (s) { for (const i of f.querySelectorAll('[name]')) i.type === 'checkbox' ? i.checked = s[i.name] : i.value = Array.isArray(s[i.name]) ? s[i.name].join(', ') : s[i.name] ?? '';
+    s.episodes.forEach(addEp); }
+  f.scrollIntoView();
+}
+async function publish(action, series) {
+  if (busy) return; busy = true;
+  try {
+    $('#msg').textContent = 'Sending…';
+    const { request_id } = await call('/api/admin', { action, series });
+    for (let n = 0; n < 60; n++) {
+      await new Promise(r => setTimeout(r, 4000));
+      const s = await call('/api/admin?run=' + request_id);
+      $('#msg').textContent = 'Publishing: ' + s.status.replace('_', ' ');
+      if (s.status === 'completed') {
+        if (s.conclusion !== 'success') throw Error('Publishing failed. See the Actions tab on GitHub.');
+        f.hidden = true; await load(); $('#msg').textContent = 'Saved. The site updates within a few minutes.'; return;
+      }
+    }
+    throw Error('Still waiting. Check the Actions tab before saving again.');
+  } catch (e) { $('#msg').textContent = e.message; } finally { busy = false; }
+}
+$('#login').onsubmit = async e => { e.preventDefault(); key = $('#pw').value;
+  try { await load(); $('#login').hidden = true; $('#panel').hidden = false; $('#msg').textContent = ''; } catch (x) { $('#msg').textContent = x.message; } };
+$('#new').onclick = () => edit();
+$('#add').onclick = () => { $('#bulk').value.split('\n').map(x => x.trim()).filter(Boolean).forEach(u => addEp({ youtube_url: u })); $('#bulk').value = ''; };
+f.onsubmit = e => { e.preventDefault(); const s = { series_id: current?.series_id };
+  for (const i of f.querySelectorAll('[name]')) s[i.name] = i.type === 'checkbox' ? i.checked : ['genres', 'collections'].includes(i.name) ? i.value.split(/[,،]/) : i.value;
+  s.episodes = [...$('#eps').children].map(d => ({ episode_id: d.id_, title: d.children[0].value, youtube_url: d.children[1].value, status: d.children[2].value }));
+  publish('save', s); };
+</script></html>

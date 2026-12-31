@@ -1,1 +1,0 @@
-# vndxs-app
