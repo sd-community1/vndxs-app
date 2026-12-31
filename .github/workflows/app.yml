@@ -1,0 +1,35 @@
+name: app
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['app/**', 'public/app.js', 'public/style.css', 'public/index.html', '.github/workflows/app.yml']
+permissions:
+  contents: read
+concurrency: app
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      APP_REPO: ${{ vars.APP_REPO || 'sd-community1/vndxs-app' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Build the APK
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          VERSION=$GITHUB_RUN_NUMBER KEYSTORE="$RUNNER_TEMP/release.p12" bash app/build.sh
+      - name: Publish library and release
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          test -n "$RELEASE_TOKEN"
+          node scripts/publish-library.js
+          gh release create "v$GITHUB_RUN_NUMBER" app/out/vndxs.apk -R "$APP_REPO" --title "VNDXS SHORT 1.$GITHUB_RUN_NUMBER" --notes "" --latest
